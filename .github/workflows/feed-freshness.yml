@@ -1,0 +1,55 @@
+name: Feed freshness
+
+# Runs on GitHub, not on the bot's server, so it still works when the server is
+# offline. The first check that finds the feed too old opens an issue and fails.
+# Later checks stay green until the feed recovers, then close the issue.
+
+on:
+  schedule:
+    - cron: '19,49 * * * *'
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/**']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - name: Unit tests
+        run: python3 -m unittest discover -v -s .github/scripts
+      - name: The live feed passes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/feed_freshness.py --check-only
+      - name: An old timestamp fails
+        run: |
+          if python3 .github/scripts/feed_freshness.py --check-only --generated-at 2026-12-18T02:25:00Z; then
+            echo "An old timestamp passed the check"
+            exit 1
+          fi
+
+  check:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: feed-freshness
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - name: Check the age of the feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/feed_freshness.py
